@@ -1,0 +1,640 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>Remote Desktop</title>
+<style>
+  :root {
+    --ink: #101a2e;
+    --panel: #1a2742;
+    --line: #2f4068;
+    --text: #e8edf7;
+    --muted: #93a1c0;
+    --accent: #8fa8ff;
+    --danger: #ff9a8f;
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; height: 100%; overflow: hidden;
+    background: #000; color: var(--text);
+    font-family: "Segoe UI", system-ui, -apple-system, Roboto, sans-serif;
+    -webkit-user-select: none; user-select: none;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  /* ---- lock screen ---- */
+  #lock {
+    position: fixed; inset: 0; display: grid; place-items: center; padding: 24px;
+    background: radial-gradient(120% 90% at 50% 0%, #1b2c52 0%, var(--ink) 60%);
+  }
+  #lock form {
+    width: min(100%, 340px); padding: 32px 28px;
+    background: var(--panel); border: 1px solid var(--line); border-radius: 14px;
+    display: flex; flex-direction: column; gap: 14px;
+  }
+  #lock svg { width: 34px; height: 34px; stroke: var(--accent); }
+  #lock h1 { margin: 4px 0 0; font-size: 26px; font-weight: 600; letter-spacing: -0.01em; }
+  #lock p { margin: 0; color: var(--muted); font-size: 15px; line-height: 1.4; }
+  #lock input {
+    width: 100%; padding: 13px 14px; font-size: 16px; color: var(--text);
+    background: var(--ink); border: 1px solid var(--line); border-radius: 8px;
+    -webkit-user-select: text; user-select: text;
+  }
+  #lock input:focus-visible, button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  #lock button {
+    padding: 13px; font-size: 16px; font-weight: 600; color: var(--ink);
+    background: var(--accent); border: 0; border-radius: 8px; cursor: pointer;
+  }
+  #lock button:disabled { opacity: .6; cursor: default; }
+  #err { min-height: 20px; color: var(--danger); font-size: 14px; }
+
+  /* ---- viewer ---- */
+  #app { position: fixed; inset: 0; background: #000; }
+  #screen {
+    position: absolute; inset: 0; width: 100%; height: 100%;
+    object-fit: contain; touch-action: none; outline: none; cursor: none;
+  }
+  #status {
+    position: absolute; inset: 0; display: grid; place-items: center;
+    color: var(--muted); font-size: 16px; pointer-events: none;
+  }
+  #bar {
+    position: fixed; top: max(10px, env(safe-area-inset-top)); right: max(10px, env(safe-area-inset-right));
+    display: flex; gap: 8px; z-index: 6;
+  }
+  #bar button {
+    display: flex; align-items: center; gap: 8px; height: 40px; padding: 0 14px;
+    font: 600 14px "Segoe UI", system-ui, sans-serif; color: var(--text);
+    background: rgba(26, 39, 66, .88); border: 1px solid var(--line); border-radius: 20px;
+    backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); cursor: pointer;
+    touch-action: manipulation;
+  }
+  #bar button.icon-only { padding: 0 11px; }
+  #bar button svg { width: 20px; height: 20px; stroke: currentColor; flex: none; }
+  #bar button[aria-pressed="true"] { background: var(--accent); color: var(--ink); border-color: var(--accent); }
+  #kbInput {
+    position: fixed; left: 0; bottom: 0; width: 1px; height: 1px; padding: 0; border: 0;
+    opacity: 0; font-size: 16px; resize: none; pointer-events: none;
+  }
+
+  /* ---- extra keys panel ---- */
+  #keys {
+    position: fixed; z-index: 5;
+    top: calc(max(10px, env(safe-area-inset-top)) + 50px);
+    right: max(10px, env(safe-area-inset-right));
+    width: min(330px, calc(100vw - 20px)); padding: 10px;
+    display: flex; flex-direction: column; gap: 8px;
+    background: rgba(26, 39, 66, .95); border: 1px solid var(--line); border-radius: 14px;
+    backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px);
+  }
+  #keys .grid { display: grid; grid-template-columns: repeat(6, 1fr); gap: 6px; }
+  #keys .grid.two { grid-template-columns: repeat(2, 1fr); }
+  #keys .hint { margin: 0; font-size: 12px; line-height: 1.4; color: var(--muted); }
+  .k {
+    height: 42px; padding: 0; font: 600 14px "Segoe UI", system-ui, sans-serif;
+    color: var(--text); background: var(--ink); border: 1px solid var(--line); border-radius: 8px;
+    cursor: pointer; touch-action: manipulation;
+  }
+  .k:active { background: var(--line); }
+  .k.once { border-color: var(--accent); color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+  .k.lock, .k.on { background: var(--accent); color: var(--ink); border-color: var(--accent); }
+
+  /* ---- WASD pad ---- */
+  #pad {
+    position: fixed; left: 0; right: 0; bottom: 0; z-index: 4; pointer-events: none;
+    display: flex; justify-content: space-between; align-items: flex-end;
+    padding: 0 max(16px, env(safe-area-inset-right)) max(18px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
+  }
+  #pad .cluster { display: grid; gap: 8px; }
+  #pad .dpad { grid-template-columns: repeat(3, 60px); grid-template-rows: repeat(2, 60px); }
+  #pad .acts { grid-template-columns: repeat(2, 76px); grid-template-rows: repeat(2, 60px); }
+  #pad [data-hold="w"] { grid-column: 2; grid-row: 1; }
+  #pad [data-hold="a"] { grid-column: 1; grid-row: 2; }
+  #pad [data-hold="s"] { grid-column: 2; grid-row: 2; }
+  #pad [data-hold="d"] { grid-column: 3; grid-row: 2; }
+  #pad [data-hold=" "] { grid-column: 1 / span 2; }
+  .pk {
+    pointer-events: auto; touch-action: none; height: 100%;
+    font: 700 18px "Segoe UI", system-ui, sans-serif; color: var(--text);
+    background: rgba(26, 39, 66, .72); border: 1px solid var(--line); border-radius: 12px;
+    -webkit-touch-callout: none; cursor: pointer;
+  }
+  .pk.down { background: var(--accent); color: var(--ink); border-color: var(--accent); }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+
+<div id="lock">
+  <form id="lockForm" autocomplete="on">
+    <svg viewBox="0 0 24 24" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <rect x="4" y="11" width="16" height="10" rx="2"></rect>
+      <path d="M8 11V8a4 4 0 0 1 8 0v3"></path>
+    </svg>
+    <h1>Computer locked</h1>
+    <p>Enter the passcode to see and control this computer.</p>
+    <input id="addr" type="text" placeholder="Computer address (shown by host.py)" autocomplete="off" autocapitalize="off" spellcheck="false" hidden>
+    <input id="pass" type="password" placeholder="Passcode" autocomplete="current-password" autofocus required>
+    <div id="err" role="alert"></div>
+    <button id="unlockBtn" type="submit">Unlock</button>
+  </form>
+</div>
+
+<div id="app" hidden>
+  <canvas id="screen" tabindex="0"></canvas>
+  <div id="status">Connecting…</div>
+
+  <div id="bar">
+    <button id="modeBtn" type="button" aria-pressed="false" title="Switch between trackpad and direct touch">
+      <svg viewBox="0 0 24 24" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <rect x="3" y="5" width="18" height="14" rx="2"></rect><path d="M3 15h18M12 15v4"></path>
+      </svg>
+      <span id="modeLabel">Trackpad</span>
+    </button>
+    <button id="kbBtn" class="icon-only" type="button" aria-pressed="false" aria-label="Show keyboard" title="Show keyboard">
+      <svg viewBox="0 0 24 24" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <rect x="2.5" y="6" width="19" height="12" rx="2"></rect>
+        <path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M7 14h10"></path>
+      </svg>
+    </button>
+    <button id="keysBtn" class="icon-only" type="button" aria-pressed="false" aria-label="Show extra keys" title="Extra keys">
+      <svg viewBox="0 0 24 24" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M9 6a3 3 0 1 0-3 3h12a3 3 0 1 0-3-3v12a3 3 0 1 0 3-3H6a3 3 0 1 0 3 3z"></path>
+      </svg>
+    </button>
+  </div>
+
+  <div id="keys" hidden>
+    <div class="grid">
+      <button class="k" type="button" data-key="Escape">Esc</button>
+      <button class="k" type="button" data-key="Tab">Tab</button>
+      <button class="k" type="button" data-mod="Shift" aria-pressed="false">Shift</button>
+      <button class="k" type="button" data-mod="Control" aria-pressed="false">Ctrl</button>
+      <button class="k" type="button" data-mod="Alt" aria-pressed="false">Alt</button>
+      <button class="k" type="button" data-mod="Meta" aria-pressed="false">Win</button>
+    </div>
+    <div class="grid two">
+      <button class="k on" id="fnBtn" type="button" aria-pressed="true">Fn keys</button>
+      <button class="k" id="padBtn" type="button" aria-pressed="false">WASD pad</button>
+    </div>
+    <div class="grid" id="fnRow"></div>
+    <p class="hint">Tap Shift, Ctrl or Alt once for the next key, twice to hold, a third time to release. Tap Win to open Start; hold it for shortcuts like Win+E.</p>
+  </div>
+
+  <div id="pad" hidden>
+    <div class="cluster dpad">
+      <button class="pk" type="button" data-hold="w" aria-label="W">W</button>
+      <button class="pk" type="button" data-hold="a" aria-label="A">A</button>
+      <button class="pk" type="button" data-hold="s" aria-label="S">S</button>
+      <button class="pk" type="button" data-hold="d" aria-label="D">D</button>
+    </div>
+    <div class="cluster acts">
+      <button class="pk" type="button" data-hold="Shift">Shift</button>
+      <button class="pk" type="button" data-hold="Control">Ctrl</button>
+      <button class="pk" type="button" data-hold=" ">Space</button>
+    </div>
+  </div>
+
+  <textarea id="kbInput" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" aria-label="Keyboard input"></textarea>
+</div>
+
+<script>
+(() => {
+  const $ = id => document.getElementById(id);
+  const canvas = $('screen'), ctx = canvas.getContext('2d');
+  const kbInput = $('kbInput');
+
+  let ws = null, authed = false, bitmap = null, busy = false, nextBuf = null;
+  let cursor = { x: 0.5, y: 0.5 };
+  let pointerMode = 'trackpad';     // 'trackpad' | 'direct'
+  let mouseDown = false;
+  let gesture = null;
+
+  /* ---- Where your computer is ----
+     Hosting this page on GitHub Pages (marco48vx.github.io)? Put your tunnel address here,
+     for example 'pc.yourdomain.com'. Leave it empty to type the address on the lock screen
+     instead (it is remembered in this browser). When the page is opened straight from the
+     computer's own address, neither is needed. */
+  const HOST = '';
+  const needsAddr = !HOST && (/\.github\.io$/.test(location.hostname) || location.protocol === 'file:');
+  if (needsAddr) {
+    $('addr').hidden = false;
+    try { $('addr').value = localStorage.getItem('rd_addr') || ''; } catch (_) {}
+  }
+  function wsUrl() {
+    let h = (HOST || (needsAddr ? $('addr').value : location.host)).trim();
+    if (!h) return null;
+    let secure = location.protocol === 'https:' || needsAddr || !!HOST;
+    if (/^https?:\/\//i.test(h)) { secure = /^https:/i.test(h); h = h.replace(/^https?:\/\//i, ''); }
+    h = h.replace(/\/.*$/, '');
+    return `${secure ? 'wss' : 'ws'}://${h}/ws`;
+  }
+
+  const send = obj => { if (ws && ws.readyState === 1) ws.send(JSON.stringify(obj)); };
+  const buzz = () => { if (navigator.vibrate) navigator.vibrate(15); };
+
+  /* ------------------------------------------------------------ connection */
+  function showLock(message) {
+    authed = false;
+    resetMods();
+    $('app').hidden = true;
+    $('lock').hidden = false;
+    $('err').textContent = message || '';
+    $('unlockBtn').disabled = false;
+    $('pass').value = '';
+    $('pass').focus();
+  }
+
+  $('lockForm').addEventListener('submit', e => {
+    e.preventDefault();
+    const pass = $('pass').value;
+    if (!pass) return;
+    $('unlockBtn').disabled = true;
+    $('err').textContent = '';
+    if (ws) { ws.onclose = null; ws.close(); }
+    const url = wsUrl();
+    if (!url) { showLock('Enter the computer address shown by host.py.'); return; }
+    if (needsAddr) { try { localStorage.setItem('rd_addr', $('addr').value.trim()); } catch (_) {} }
+    ws = new WebSocket(url);
+    ws.binaryType = 'arraybuffer';
+    ws.onopen = () => ws.send(JSON.stringify({ t: 'auth', pass }));
+    ws.onerror = () => {};
+    ws.onclose = () => showLock(authed ? 'Connection lost. Enter the passcode to reconnect.' : 'Could not reach the computer. Check that host.py is running.');
+    ws.onmessage = e => {
+      if (typeof e.data !== 'string') return onFrame(e.data);
+      const m = JSON.parse(e.data);
+      if (m.t === 'auth') {
+        if (m.ok) {
+          authed = true;
+          $('lock').hidden = true;
+          $('app').hidden = false;
+          $('status').hidden = false;
+          $('pass').value = '';
+          canvas.focus();
+        } else {
+          ws.onclose = null; ws.close();
+          showLock(m.error || 'Incorrect passcode.');
+        }
+      } else if (m.t === 'cursor') {
+        if (!gesture && !mouseDown) { cursor.x = m.x; cursor.y = m.y; draw(); }
+      }
+    };
+  });
+
+  /* --------------------------------------------------------------- drawing */
+  async function onFrame(buf) {
+    if (busy) { nextBuf = buf; return; }
+    busy = true;
+    try {
+      const bm = await createImageBitmap(new Blob([buf], { type: 'image/jpeg' }));
+      if (bitmap && bitmap.close) bitmap.close();
+      bitmap = bm;
+      if (canvas.width !== bm.width || canvas.height !== bm.height) {
+        canvas.width = bm.width; canvas.height = bm.height;
+      }
+      $('status').hidden = true;
+      draw();
+    } catch (_) {}
+    busy = false;
+    if (nextBuf) { const b = nextBuf; nextBuf = null; onFrame(b); }
+  }
+
+  function draw() {
+    if (!bitmap) return;
+    ctx.drawImage(bitmap, 0, 0);
+    const s = Math.max(16, canvas.width / 70);
+    const x = cursor.x * canvas.width, y = cursor.y * canvas.height;
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.beginPath();
+    [[0, 0], [0, .85], [.22, .66], [.37, 1], [.52, .94], [.37, .6], [.64, .6]]
+      .forEach(([px, py], i) => i ? ctx.lineTo(px * s, py * s) : ctx.moveTo(px * s, py * s));
+    ctx.closePath();
+    ctx.fillStyle = '#fff'; ctx.fill();
+    ctx.lineWidth = s / 14; ctx.strokeStyle = '#000'; ctx.lineJoin = 'round'; ctx.stroke();
+    ctx.restore();
+  }
+
+  /* Map a client point to 0..1 screen coordinates (accounts for letterboxing). */
+  function displayRect() {
+    const r = canvas.getBoundingClientRect();
+    const cw = canvas.width || 16, ch = canvas.height || 9;
+    const scale = Math.min(r.width / cw, r.height / ch);
+    const w = cw * scale, h = ch * scale;
+    return { left: r.left + (r.width - w) / 2, top: r.top + (r.height - h) / 2, w, h };
+  }
+  function toNorm(cx, cy) {
+    const d = displayRect();
+    return {
+      x: Math.min(1, Math.max(0, (cx - d.left) / d.w)),
+      y: Math.min(1, Math.max(0, (cy - d.top) / d.h)),
+    };
+  }
+
+  let moveQueued = false;
+  function queueMove() {
+    draw();
+    if (moveQueued) return;
+    moveQueued = true;
+    requestAnimationFrame(() => { moveQueued = false; send({ t: 'move', x: cursor.x, y: cursor.y }); });
+  }
+  const flushMove = () => send({ t: 'move', x: cursor.x, y: cursor.y });
+  const setCursor = p => { cursor.x = p.x; cursor.y = p.y; };
+  function click(b) { flushMove(); send({ t: 'down', b }); send({ t: 'up', b }); releaseOnce(); }
+
+  /* ------------------------------------------------- sticky modifier keys */
+  // 0 = off, 1 = applies to the next key or click, 2 = held until tapped again
+  const MODS = ['Shift', 'Control', 'Alt', 'Meta'];
+  const modState = { Shift: 0, Control: 0, Alt: 0, Meta: 0 };
+
+  function renderMods() {
+    document.querySelectorAll('[data-mod]').forEach(b => {
+      const s = modState[b.dataset.mod];
+      b.classList.toggle('once', s === 1);
+      b.classList.toggle('lock', s === 2);
+      b.setAttribute('aria-pressed', String(s > 0));
+    });
+  }
+  function setMod(name, state) {
+    const was = modState[name];
+    modState[name] = state;
+    if (was === 0 && state > 0) send({ t: 'keydown', k: name });
+    if (was > 0 && state === 0) send({ t: 'keyup', k: name });
+    renderMods();
+  }
+  function releaseOnce() { MODS.forEach(m => { if (modState[m] === 1) setMod(m, 0); }); }
+  function resetMods() { MODS.forEach(m => { modState[m] = 0; }); renderMods(); }
+
+  /* ------------------------------------------------------------ mouse (PC) */
+  canvas.addEventListener('mousemove', e => { setCursor(toNorm(e.clientX, e.clientY)); queueMove(); });
+  canvas.addEventListener('mousedown', e => {
+    e.preventDefault(); canvas.focus();
+    setCursor(toNorm(e.clientX, e.clientY)); flushMove();
+    mouseDown = true; send({ t: 'down', b: e.button });
+  });
+  window.addEventListener('mouseup', e => {
+    if (!mouseDown) return;
+    mouseDown = false; send({ t: 'up', b: e.button }); releaseOnce();
+  });
+  canvas.addEventListener('contextmenu', e => e.preventDefault());
+  let wheelAcc = 0;
+  canvas.addEventListener('wheel', e => {
+    e.preventDefault();
+    wheelAcc += -e.deltaY / (e.deltaMode === 0 ? 100 : 3);
+    const n = Math.trunc(wheelAcc);
+    if (n) { wheelAcc -= n; send({ t: 'scroll', dx: 0, dy: n }); }
+  }, { passive: false });
+
+  /* --------------------------------------------------------- touch (mobile)
+     One finger tap        left click
+     Two finger tap        right click
+     Two fingers, hold     drag (hold still for a moment, then move)
+     Two fingers, swipe    scroll
+     Trackpad mode: one finger moves the cursor.
+     Direct mode:   the cursor follows your finger, and dragging drags. */
+  const SLOP = 10, SCROLL_STEP = 24, HOLD_MS = 350, TAP_MS = 350;
+
+  function centroid(list) {
+    let x = 0, y = 0;
+    for (const t of list) { x += t.clientX; y += t.clientY; }
+    return { x: x / list.length, y: y / list.length };
+  }
+  function moveCursor(dx, dy, c) {
+    if (pointerMode === 'direct') {
+      setCursor(toNorm(c.x, c.y));
+    } else {
+      const d = displayRect();
+      const k = 1.2 + Math.min(Math.hypot(dx, dy) / 10, 2);   // light acceleration
+      cursor.x = Math.min(1, Math.max(0, cursor.x + dx * k / d.w));
+      cursor.y = Math.min(1, Math.max(0, cursor.y + dy * k / d.h));
+    }
+    queueMove();
+  }
+
+  canvas.addEventListener('touchstart', e => {
+    e.preventDefault();
+    const list = e.targetTouches, n = list.length, c = centroid(list), now = performance.now();
+    if (!gesture) {
+      gesture = { start: now, tapOK: true, maxFingers: n, n, x: c.x, y: c.y, sx: c.x, sy: c.y,
+                  mode: null, acc: { x: 0, y: 0 }, timer: null };
+    }
+    const g = gesture;
+    clearTimeout(g.timer);
+    g.maxFingers = Math.max(g.maxFingers, n);
+    g.n = n; g.x = c.x; g.y = c.y; g.sx = c.x; g.sy = c.y;
+
+    if (g.mode === 'drag1') { send({ t: 'up', b: 0 }); g.mode = null; }   // second finger joined
+    if (n >= 2 && !g.mode) {
+      g.timer = setTimeout(() => {                    // two fingers held still = drag
+        if (gesture !== g || g.n < 2 || g.mode) return;
+        g.mode = 'drag2'; g.tapOK = false;
+        if (pointerMode === 'direct') setCursor(toNorm(g.x, g.y));
+        flushMove(); send({ t: 'down', b: 0 }); buzz();
+      }, HOLD_MS);
+    } else if (n === 1 && pointerMode === 'direct') {
+      setCursor(toNorm(c.x, c.y)); queueMove();
+    }
+  }, { passive: false });
+
+  canvas.addEventListener('touchmove', e => {
+    e.preventDefault();
+    const g = gesture; if (!g) return;
+    const list = e.targetTouches, n = list.length, c = centroid(list);
+    const dx = c.x - g.x, dy = c.y - g.y;
+    g.x = c.x; g.y = c.y; g.n = n;
+    const far = Math.hypot(c.x - g.sx, c.y - g.sy) > SLOP;
+    if (far) g.tapOK = false;
+
+    if (n >= 2) {
+      if (!g.mode && far) { g.mode = 'scroll'; clearTimeout(g.timer); }
+      if (g.mode === 'scroll') {
+        g.acc.x += dx; g.acc.y += dy;
+        const sy = Math.trunc(g.acc.y / SCROLL_STEP), sx = Math.trunc(g.acc.x / SCROLL_STEP);
+        if (sx || sy) {
+          g.acc.x -= sx * SCROLL_STEP; g.acc.y -= sy * SCROLL_STEP;
+          send({ t: 'scroll', dx: -sx, dy: sy });
+        }
+      } else if (g.mode === 'drag2') {
+        moveCursor(dx, dy, c);
+      }
+      return;
+    }
+    if (g.maxFingers > 1) return;                     // ignore a leftover finger
+
+    if (pointerMode === 'direct') {
+      setCursor(toNorm(c.x, c.y));
+      if (far && !g.mode) { flushMove(); send({ t: 'down', b: 0 }); g.mode = 'drag1'; }
+      queueMove();
+    } else {
+      moveCursor(dx, dy, c);
+    }
+  }, { passive: false });
+
+  function finishTouch(e, cancelled) {
+    e.preventDefault();
+    const g = gesture; if (!g) return;
+    const left = e.targetTouches.length;
+    if (left > 0) {                                   // some fingers still down
+      const c = centroid(e.targetTouches);
+      g.x = c.x; g.y = c.y; g.sx = c.x; g.sy = c.y; g.n = left;
+      return;
+    }
+    clearTimeout(g.timer);
+    const quick = performance.now() - g.start < TAP_MS;
+    if (g.mode === 'drag1' || g.mode === 'drag2') {
+      send({ t: 'up', b: 0 }); releaseOnce();
+    } else if (!cancelled && g.tapOK && quick && !g.mode) {
+      if (g.maxFingers === 1) click(0);
+      else if (g.maxFingers === 2) click(2);
+    }
+    gesture = null;
+  }
+  canvas.addEventListener('touchend', e => finishTouch(e, false), { passive: false });
+  canvas.addEventListener('touchcancel', e => finishTouch(e, true), { passive: false });
+
+  /* ------------------------------------------------------------ top buttons */
+  // Keep the phone keyboard open while tapping the buttons.
+  ['bar', 'keys'].forEach(id => $(id).addEventListener('mousedown', e => e.preventDefault()));
+  $('keys').addEventListener('contextmenu', e => e.preventDefault());
+
+  $('modeBtn').addEventListener('click', () => {
+    pointerMode = pointerMode === 'trackpad' ? 'direct' : 'trackpad';
+    $('modeLabel').textContent = pointerMode === 'trackpad' ? 'Trackpad' : 'Direct touch';
+    $('modeBtn').setAttribute('aria-pressed', String(pointerMode === 'direct'));
+  });
+
+  $('kbBtn').addEventListener('click', () => {
+    if (document.activeElement === kbInput) kbInput.blur(); else kbInput.focus();
+  });
+
+  $('keysBtn').addEventListener('click', () => {
+    const show = $('keys').hidden;
+    $('keys').hidden = !show;
+    $('keysBtn').setAttribute('aria-pressed', String(show));
+    $('keysBtn').setAttribute('aria-label', show ? 'Hide extra keys' : 'Show extra keys');
+  });
+
+  /* ------------------------------------------------------------ extra keys */
+  const fnRow = $('fnRow');
+  for (let i = 1; i <= 12; i++) {
+    const b = document.createElement('button');
+    b.type = 'button'; b.className = 'k'; b.dataset.key = 'F' + i; b.textContent = 'F' + i;
+    fnRow.appendChild(b);
+  }
+
+  $('keys').addEventListener('click', e => {
+    const b = e.target.closest('button'); if (!b) return;
+    if (b.dataset.key) {                               // Esc, Tab, F1-F12
+      send({ t: 'key', k: b.dataset.key }); releaseOnce();
+    } else if (b.dataset.mod && b.dataset.mod !== 'Meta') {
+      setMod(b.dataset.mod, (modState[b.dataset.mod] + 1) % 3);
+    }
+  });
+
+  // Win: tap opens Start (or releases a held Win); press and hold arms it for shortcuts.
+  const winBtn = document.querySelector('[data-mod="Meta"]');
+  let winTimer = null, winLong = false;
+  winBtn.addEventListener('pointerdown', () => {
+    winLong = false; clearTimeout(winTimer);
+    winTimer = setTimeout(() => { winLong = true; setMod('Meta', modState.Meta ? 0 : 1); buzz(); }, 400);
+  });
+  winBtn.addEventListener('pointerup', () => {
+    clearTimeout(winTimer);
+    if (winLong) return;
+    if (modState.Meta) setMod('Meta', 0); else send({ t: 'key', k: 'Meta' });
+  });
+  ['pointercancel', 'pointerleave'].forEach(ev => winBtn.addEventListener(ev, () => clearTimeout(winTimer)));
+
+  $('fnBtn').addEventListener('click', () => {
+    const show = fnRow.hidden;
+    fnRow.hidden = !show;
+    $('fnBtn').classList.toggle('on', show);
+    $('fnBtn').setAttribute('aria-pressed', String(show));
+  });
+  $('padBtn').addEventListener('click', () => {
+    const show = $('pad').hidden;
+    $('pad').hidden = !show;
+    $('padBtn').classList.toggle('on', show);
+    $('padBtn').setAttribute('aria-pressed', String(show));
+  });
+
+  /* ------------------------------------------------------------- WASD pad
+     Each button holds its key while a finger is on it, and several can be
+     held at once (for example W and D to run diagonally). */
+  document.querySelectorAll('[data-hold]').forEach(b => {
+    const k = b.dataset.hold;
+    b.addEventListener('pointerdown', e => {
+      e.preventDefault();
+      b.setPointerCapture(e.pointerId);
+      if (b.classList.contains('down')) return;
+      b.classList.add('down'); send({ t: 'keydown', k });
+    });
+    const up = () => {
+      if (!b.classList.contains('down')) return;
+      b.classList.remove('down'); send({ t: 'keyup', k });
+    };
+    ['pointerup', 'pointercancel', 'lostpointercapture'].forEach(ev => b.addEventListener(ev, up));
+    b.addEventListener('contextmenu', e => e.preventDefault());
+  });
+
+  /* --------------------------------------------------------------- keyboard
+     A hidden text box brings up the phone keyboard. Its text is diffed against
+     the previous text, so typing, deleting and autocorrect all reach the PC. */
+  const PAD = '\u00b7'.repeat(40);   // padding so Backspace always has something to delete
+  let prev = PAD, composing = false;
+  kbInput.value = PAD;
+
+  function resetBox() { kbInput.value = PAD; prev = PAD; kbInput.setSelectionRange(PAD.length, PAD.length); }
+
+  function syncText() {
+    const next = kbInput.value;
+    let i = 0; const m = Math.min(prev.length, next.length);
+    while (i < m && prev[i] === next[i]) i++;
+    const del = prev.length - i, add = next.slice(i);
+    if (del) send({ t: 'key', k: 'Backspace', n: del });
+    for (const part of add.split(/(\n|\t)/)) {
+      if (part === '\n') send({ t: 'key', k: 'Enter' });
+      else if (part === '\t') send({ t: 'key', k: 'Tab' });
+      else if (part) send({ t: 'text', s: part });
+    }
+    if (del || add) releaseOnce();
+    prev = next;
+    if (!composing && (next.length < 20 || next.length > 120)) resetBox();
+  }
+  kbInput.addEventListener('compositionstart', () => { composing = true; });
+  kbInput.addEventListener('compositionend', () => { composing = false; syncText(); });
+  kbInput.addEventListener('input', syncText);
+  kbInput.addEventListener('focus', () => {
+    resetBox();
+    $('kbBtn').setAttribute('aria-pressed', 'true');
+    $('kbBtn').setAttribute('aria-label', 'Hide keyboard');
+  });
+  kbInput.addEventListener('blur', () => {
+    $('kbBtn').setAttribute('aria-pressed', 'false');
+    $('kbBtn').setAttribute('aria-label', 'Show keyboard');
+  });
+
+  /* Physical keyboard (and special keys such as arrows, Esc, shortcuts). */
+  const MODIFIER_KEYS = ['Shift', 'Control', 'Alt', 'Meta', 'CapsLock', 'AltGraph'];
+  window.addEventListener('keydown', e => {
+    if (!authed) return;
+    if (e.isComposing || e.keyCode === 229 || e.key === 'Unidentified' || e.key === 'Process') return;
+    if (MODIFIER_KEYS.includes(e.key)) return;
+    const mod = e.ctrlKey || e.altKey || e.metaKey;
+    const printable = e.key.length === 1;
+    if (e.target === kbInput && !mod && (printable || e.key === 'Backspace' || e.key === 'Enter')) return;
+    e.preventDefault();
+    if (printable && !mod) { send({ t: 'text', s: e.key }); releaseOnce(); return; }
+    const mods = [];
+    if (e.ctrlKey) mods.push('ctrl');
+    if (e.altKey) mods.push('alt');
+    if (e.metaKey) mods.push('meta');
+    if (e.shiftKey && !printable) mods.push('shift');
+    send({ t: 'key', k: e.key, mods });
+    releaseOnce();
+  });
+})();
+</script>
+</body>
+</html>
